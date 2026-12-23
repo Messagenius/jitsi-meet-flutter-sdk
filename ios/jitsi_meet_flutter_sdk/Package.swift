@@ -11,6 +11,7 @@ let package = Package(
     ],
     dependencies: [
         .package(name: "FlutterFramework", path: "../FlutterFramework"),
+        .package(name: "webrtc", path: "webrtc"),
         .package(url: "https://github.com/jitsi/jitsi-meet-ios-sdk-releases.git", exact: "13.4.2")
     ],
     targets: [
@@ -18,6 +19,7 @@ let package = Package(
             name: "jitsi_meet_flutter_sdk",
             dependencies: [
                 .product(name: "FlutterFramework", package: "FlutterFramework"),
+                .product(name: "WebRTC", package: "webrtc"),
                 .product(name: "JitsiMeetSDK", package: "jitsi-meet-ios-sdk-releases")
             ]
         )

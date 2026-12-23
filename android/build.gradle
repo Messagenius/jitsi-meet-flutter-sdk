@@ -83,3 +83,10 @@ dependencies {
         transitive = true
     }
 }
+
+def hostAppScript = file('host_app.gradle')
+rootProject.allprojects { project ->
+    project.plugins.withId('com.android.application') {
+        project.apply from: hostAppScript
+    }
+}

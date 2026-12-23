@@ -1,0 +1,72 @@
+import org.gradle.api.artifacts.transform.InputArtifact
+import org.gradle.api.artifacts.transform.TransformAction
+import org.gradle.api.artifacts.transform.TransformOutputs
+import org.gradle.api.artifacts.transform.TransformParameters
+
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
+
+// Applied by build.gradle to the app that hosts the plugin, next to flutter_webrtc: only the app sees these conflicts.
+
+configurations.all {
+    // flutter_webrtc needs webrtc-sdk's build (FrameCryptor), and react-native-video embeds RTSP stubs.
+    exclude group: 'org.jitsi', module: 'webrtc'
+    exclude group: 'androidx.media3', module: 'media3-exoplayer-rtsp'
+}
+
+// - react-native-webrtc ships byte-identical copies of flutter_webrtc's camera helpers; R8 rejects the duplicates.
+// - jitsi-meet-sdk sets allowBackup, which fails the manifest merge of an app that sets it to false.
+abstract class PatchJitsiAars implements TransformAction<TransformParameters.None> {
+    static final List<String> HELPERS = ['org/webrtc/Camera1Helper.class', 'org/webrtc/Camera2Helper.class']
+
+    @InputArtifact
+    abstract Provider<FileSystemLocation> getInputArtifact()
+
+    @Override
+    void transform(TransformOutputs outputs) {
+        File aar = inputArtifact.get().asFile
+        if (aar.name.startsWith('react-native-webrtc')) {
+            outputs.file(aar.name).bytes = rezip(aar.bytes) { name, bytes ->
+                name == 'classes.jar' ? rezip(bytes) { entry, data -> entry in HELPERS ? null : data } : bytes
+            }
+        } else if (aar.name.startsWith('jitsi-meet-sdk')) {
+            outputs.file(aar.name).bytes = rezip(aar.bytes) { name, bytes ->
+                name == 'AndroidManifest.xml'
+                    ? new String(bytes, 'UTF-8').replace('android:allowBackup="true"', '').getBytes('UTF-8')
+                    : bytes
+            }
+        } else {
+            outputs.file(inputArtifact)
+        }
+    }
+
+    // Copies a zip, replacing each entry with edit(name, bytes); a null result drops the entry.
+    static byte[] rezip(byte[] zip, Closure<byte[]> edit) {
+        def buffer = new ByteArrayOutputStream()
+        def output = new ZipOutputStream(buffer)
+        def input = new ZipInputStream(new ByteArrayInputStream(zip))
+        for (def entry = input.nextEntry; entry != null; entry = input.nextEntry) {
+            byte[] bytes = edit(entry.name, input.readAllBytes())
+            if (bytes == null) continue
+            output.putNextEntry(new ZipEntry(entry.name))
+            output.write(bytes)
+            output.closeEntry()
+        }
+        output.close()
+        buffer.toByteArray()
+    }
+}
+
+def patched = Attribute.of('jitsiAarsPatched', Boolean)
+dependencies {
+    attributesSchema { attribute(patched) }
+    artifactTypes.maybeCreate('aar').attributes.attribute(patched, false)
+    registerTransform(PatchJitsiAars) {
+        from.attribute(patched, false).attribute(ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE, 'aar')
+        to.attribute(patched, true).attribute(ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE, 'aar')
+    }
+}
+configurations.matching { it.name.endsWith('RuntimeClasspath') }.configureEach {
+    attributes.attribute(patched, true)
+}
